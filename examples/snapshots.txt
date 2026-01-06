@@ -1,0 +1,20 @@
+# Example snapshot list for zrep-clone
+# Format: pool/dataset@snapshot_name
+# Lines starting with # are comments
+# Empty lines are ignored
+
+# Tank pool snapshots
+tank/data/documents@autosnap_2024-01-01_00:00
+tank/data/documents@autosnap_2024-01-02_00:00
+tank/data/documents@autosnap_2024-01-03_00:00
+
+tank/data/photos@weekly-2024-w01
+tank/data/photos@weekly-2024-w02
+
+tank/home/user1@daily-2024-01-06
+
+# Data pool snapshots
+data/backups/system@pre-upgrade-2024-01-05
+data/backups/database@nightly-2024-01-06
+
+data/vms/webserver@snapshot-before-update
