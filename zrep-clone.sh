@@ -169,11 +169,12 @@ This is an alias for 'clone -R -F' (recursive clone with force).
 Destroys existing destinations and replaces them with clones from snapshots.
 This is Stage 2 of the two-stage laptop clone workflow.
 
-SAFETY: Source and destination must be in different pools to prevent
-accidental destruction of source data. Use cross-pool staging.
+SMART ROOT HANDLING: When destination is a pool root (e.g., 'tank') and source
+is in the same pool (e.g., 'tank/j1/tank'), the root dataset is automatically
+SKIPPED to preserve the staging area. Only children are cloned.
 
 Arguments:
-  source                Source dataset (staging area, in different pool)
+  source                Source dataset (staging area)
   dest                  Destination prefix (live filesystem)
 
 Options:
@@ -185,23 +186,23 @@ Options:
   -h, --help            Show this help message
 
 Examples:
-  # Takeover from cross-pool staging (tank staging in data pool)
-  zrep-clone takeover data/staging/tank tank --strip 3
+  # Takeover from same-pool staging (root skipped, children cloned)
+  zrep-clone takeover tank/j1/tank tank --strip 3
 
   # Preview what would happen
-  zrep-clone takeover data/staging/tank tank --strip 3 --preview
+  zrep-clone takeover tank/j1/tank tank --strip 3 --preview
 
-  # Take over specific snapshot
-  zrep-clone takeover data/staging/tank tank --strip 3 -s zrep_000005
+  # Takeover specific snapshot
+  zrep-clone takeover tank/j1/tank tank --strip 3 -s zrep_000005
 
-Two-Stage Laptop Clone Workflow (Cross-Pool Staging):
-  # Stage 1: Send to opposite pool for staging
-  zrep-clone send jBAK/j1/tank data/staging/tank --strip 2
-  zrep-clone send jBAK/j1/data tank/staging/data --strip 2
+Two-Stage Laptop Clone Workflow:
+  # Stage 1: Send to same-pool staging
+  zrep-clone send jBAK/j1/tank tank/j1 --strip 2    # -> tank/j1/tank/*
+  zrep-clone send jBAK/j1/data data/j1 --strip 2    # -> data/j1/data/*
 
-  # Stage 2: Takeover live FS (safe - staging in different pool)
-  zrep-clone takeover data/staging/tank tank --strip 3
-  zrep-clone takeover tank/staging/data data --strip 3
+  # Stage 2: Takeover (skips root, clones children, preserves staging)
+  zrep-clone takeover tank/j1/tank tank --strip 3   # -> tank/ROOT, tank/home
+  zrep-clone takeover data/j1/data data --strip 3   # -> data/backups
 
 Alternative - Direct Send (no cloning needed):
   zrep-clone send jBAK/j1/tank tank --strip 3

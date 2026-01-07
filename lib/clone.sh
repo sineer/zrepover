@@ -371,30 +371,25 @@ clone_recursive() {
     local snap_name="${4:-}"
     local force="${5:-false}"
 
-    # SAFETY CHECK: Prevent force mode from destroying source data
-    # If source is under destination (e.g., cloning tank/j1/tank to tank),
-    # force destroy would delete our source before we can clone from it
-    if [[ "$force" == "true" ]]; then
-        local dest_pool="${dest_prefix%%/*}"
-        local src_pool="${src_dataset%%/*}"
+    # Detect if destination is a pool root (no slashes)
+    local dest_is_pool_root=false
+    if [[ "$dest_prefix" != */* ]]; then
+        dest_is_pool_root=true
+    fi
 
-        # Check if source starts with destination prefix (source is under dest)
-        if [[ "$src_dataset" == "$dest_prefix"/* || "$src_dataset" == "$dest_prefix" ]]; then
-            log_error "SAFETY: Source '$src_dataset' is under destination '$dest_prefix'"
-            log_error "Force mode would destroy source data before cloning."
-            log_error "Use a different staging location outside the destination pool."
-            return 1
-        fi
+    # Detect if we need to skip the root dataset
+    # This is needed when:
+    # 1. Destination is a pool root (e.g., 'tank')
+    # 2. Source is in the same pool (staging like 'tank/j1/tank')
+    # Cloning to pool root would destroy the staging area
+    local skip_root=false
+    local src_pool="${src_dataset%%/*}"
+    local dest_pool="${dest_prefix%%/*}"
 
-        # Check if source is in the same pool as a pool-root destination
-        if [[ "$dest_prefix" == "$dest_pool" && "$src_pool" == "$dest_pool" ]]; then
-            log_error "SAFETY: Source '$src_dataset' is in pool '$dest_pool'"
-            log_error "Force destroy of pool root '$dest_prefix' would delete source data."
-            log_error "Either:"
-            log_error "  1. Use a staging location in a different pool"
-            log_error "  2. Use a non-root destination (e.g., '$dest_pool/live' instead of '$dest_pool')"
-            return 1
-        fi
+    if [[ "$dest_is_pool_root" == "true" && "$src_pool" == "$dest_pool" ]]; then
+        skip_root=true
+        log_info "Pool root destination detected with same-pool staging"
+        log_info "Will skip root dataset and only clone children (preserves staging)"
     fi
 
     # Validate source exists
@@ -435,16 +430,32 @@ clone_recursive() {
     # Show path mapping for root
     local root_dest
     root_dest=$(build_clone_dest "$src_dataset" "$dest_prefix" "$strip_n")
-    log_info "  Root mapping: $src_dataset -> $root_dest"
+    if [[ "$skip_root" == "true" ]]; then
+        log_info "  Root mapping: $src_dataset -> $root_dest (SKIPPED - pool root)"
+    else
+        log_info "  Root mapping: $src_dataset -> $root_dest"
+    fi
 
     local success=0
     local failed=0
+    local skipped=0
+    local is_first=true
 
     # Clone each dataset in order (parents first)
     for ds in "${datasets[@]}"; do
         local src_snap="${ds}@${snap_name}"
         local dest_ds
         dest_ds=$(build_clone_dest "$ds" "$dest_prefix" "$strip_n")
+
+        # Skip root dataset if destination is pool root with same-pool staging
+        # This preserves the staging area (e.g., tank/j1/tank) while cloning children
+        if [[ "$skip_root" == "true" && "$is_first" == "true" ]]; then
+            log_info "Skipping root: $ds (preserves staging at $src_dataset)"
+            ((skipped++))
+            is_first=false
+            continue
+        fi
+        is_first=false
 
         log_info "Cloning: $ds@$snap_name -> $dest_ds"
 
@@ -494,7 +505,7 @@ clone_recursive() {
     done
 
     echo ""
-    print_summary "$success" "$failed"
+    print_summary "$success" "$failed" "$skipped"
 
     if [[ "$failed" -gt 0 ]]; then
         return 1
@@ -509,9 +520,20 @@ clone_preview() {
     local dest_prefix="$2"
     local strip_n="${3:-0}"
 
+    # Detect if root will be skipped
+    local skip_root=false
+    local src_pool="${src_dataset%%/*}"
+    local dest_pool="${dest_prefix%%/*}"
+    if [[ "$dest_prefix" != */* && "$src_pool" == "$dest_pool" ]]; then
+        skip_root=true
+    fi
+
     log_info "Clone preview for: $src_dataset"
     log_info "Destination prefix: $dest_prefix"
     log_info "Strip components: $strip_n"
+    if [[ "$skip_root" == "true" ]]; then
+        log_warn "Root dataset will be SKIPPED (pool root with same-pool staging)"
+    fi
     echo ""
 
     # List all datasets and show mapping
@@ -521,11 +543,17 @@ clone_preview() {
     local datasets
     mapfile -t datasets < <(zfs list -r -t filesystem -o name -H "$src_dataset" 2>/dev/null)
 
+    local is_first=true
     for ds in "${datasets[@]}"; do
         local dest
         dest=$(build_clone_dest "$ds" "$dest_prefix" "$strip_n")
         echo "  $ds"
-        echo "    -> $dest"
+        if [[ "$skip_root" == "true" && "$is_first" == "true" ]]; then
+            echo "    -> $dest (SKIPPED - preserves staging)"
+        else
+            echo "    -> $dest"
+        fi
+        is_first=false
     done
 
     echo ""
