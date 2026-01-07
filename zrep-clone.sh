@@ -169,8 +169,11 @@ This is an alias for 'clone -R -F' (recursive clone with force).
 Destroys existing destinations and replaces them with clones from snapshots.
 This is Stage 2 of the two-stage laptop clone workflow.
 
+SAFETY: Source and destination must be in different pools to prevent
+accidental destruction of source data. Use cross-pool staging.
+
 Arguments:
-  source                Source dataset (staging area)
+  source                Source dataset (staging area, in different pool)
   dest                  Destination prefix (live filesystem)
 
 Options:
@@ -182,25 +185,27 @@ Options:
   -h, --help            Show this help message
 
 Examples:
-  # Take over live tank pool from staging
-  zrep-clone takeover tank/j1/tank tank --strip 2
+  # Takeover from cross-pool staging (tank staging in data pool)
+  zrep-clone takeover data/staging/tank tank --strip 3
 
   # Preview what would happen
-  zrep-clone takeover tank/j1/tank tank --strip 2 --preview
+  zrep-clone takeover data/staging/tank tank --strip 3 --preview
 
   # Take over specific snapshot
-  zrep-clone takeover tank/j1/tank tank --strip 2 -s zrep_000005
+  zrep-clone takeover data/staging/tank tank --strip 3 -s zrep_000005
 
-Two-Stage Laptop Clone Workflow:
-  # Stage 1: Send snapshots (preserves zrep_* for incremental)
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2
-  zrep-clone send jBAK/j1/data data/j1 --strip 2
+Two-Stage Laptop Clone Workflow (Cross-Pool Staging):
+  # Stage 1: Send to opposite pool for staging
+  zrep-clone send jBAK/j1/tank data/staging/tank --strip 2
+  zrep-clone send jBAK/j1/data tank/staging/data --strip 2
 
-  # Stage 2: Takeover live FS (destroys and re-clones)
-  zrep-clone takeover tank/j1/tank tank --strip 2
-  zrep-clone takeover data/j1/data data --strip 2
+  # Stage 2: Takeover live FS (safe - staging in different pool)
+  zrep-clone takeover data/staging/tank tank --strip 3
+  zrep-clone takeover tank/staging/data data --strip 3
 
-  # Boot from new live filesystems!
+Alternative - Direct Send (no cloning needed):
+  zrep-clone send jBAK/j1/tank tank --strip 3
+  zrep-clone send jBAK/j1/data data --strip 3
 EOF
 }
 

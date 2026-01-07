@@ -371,6 +371,32 @@ clone_recursive() {
     local snap_name="${4:-}"
     local force="${5:-false}"
 
+    # SAFETY CHECK: Prevent force mode from destroying source data
+    # If source is under destination (e.g., cloning tank/j1/tank to tank),
+    # force destroy would delete our source before we can clone from it
+    if [[ "$force" == "true" ]]; then
+        local dest_pool="${dest_prefix%%/*}"
+        local src_pool="${src_dataset%%/*}"
+
+        # Check if source starts with destination prefix (source is under dest)
+        if [[ "$src_dataset" == "$dest_prefix"/* || "$src_dataset" == "$dest_prefix" ]]; then
+            log_error "SAFETY: Source '$src_dataset' is under destination '$dest_prefix'"
+            log_error "Force mode would destroy source data before cloning."
+            log_error "Use a different staging location outside the destination pool."
+            return 1
+        fi
+
+        # Check if source is in the same pool as a pool-root destination
+        if [[ "$dest_prefix" == "$dest_pool" && "$src_pool" == "$dest_pool" ]]; then
+            log_error "SAFETY: Source '$src_dataset' is in pool '$dest_pool'"
+            log_error "Force destroy of pool root '$dest_prefix' would delete source data."
+            log_error "Either:"
+            log_error "  1. Use a staging location in a different pool"
+            log_error "  2. Use a non-root destination (e.g., '$dest_pool/live' instead of '$dest_pool')"
+            return 1
+        fi
+    fi
+
     # Validate source exists
     if [[ "$DRY_RUN" != "true" ]] && ! dataset_exists "$src_dataset"; then
         log_error "Source dataset does not exist: $src_dataset"

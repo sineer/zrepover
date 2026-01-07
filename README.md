@@ -51,35 +51,55 @@ Commands:
 
 This is the primary use case: clone a laptop setup via USB SSD.
 
-**Stage 1: Send snapshots** (preserves `zrep_*` snapshots for incremental updates)
+**Important**: The staging area and live FS must not overlap to prevent data loss.
+Use cross-pool staging (recommended) or a subfolder destination.
+
+**Option A: Cross-Pool Staging (Recommended)**
 ```bash
 # Import USB SSD pool
 zpool import jBAK
 
-# Send from jBAK to local staging area
-zrep-clone.sh send jBAK/j1/tank tank/j1 --strip 2   # -> tank/j1/tank/*
-zrep-clone.sh send jBAK/j1/data data/j1 --strip 2   # -> data/j1/data/*
-```
+# Stage 1: Send snapshots to opposite pool for staging
+zrep-clone.sh send jBAK/j1/tank data/staging/tank --strip 2  # tank staging in data pool
+zrep-clone.sh send jBAK/j1/data tank/staging/data --strip 2  # data staging in tank pool
 
-**Stage 2: Takeover live FS** (destroys existing and creates bootable filesystems)
-```bash
-# Takeover live pools from staging
-zrep-clone.sh takeover tank/j1/tank tank --strip 2  # -> tank/*
-zrep-clone.sh takeover data/j1/data data --strip 2  # -> data/*
+# Stage 2: Takeover live FS (safe - staging is in different pool)
+zrep-clone.sh takeover data/staging/tank tank --strip 3      # -> tank/*
+zrep-clone.sh takeover tank/staging/data data --strip 3      # -> data/*
 
 # Export USB SSD and boot!
 zpool export jBAK
 ```
 
-**Incremental updates** (after more zrep snapshots):
+**Option B: Direct Send (Simpler, No Cloning)**
+```bash
+# Import USB SSD pool
+zpool import jBAK
+
+# Send directly to live location (no intermediate staging)
+zrep-clone.sh send jBAK/j1/tank tank --strip 3   # -> tank/*
+zrep-clone.sh send jBAK/j1/data data --strip 3   # -> data/*
+
+# Export USB SSD and boot!
+zpool export jBAK
+```
+
+**Incremental updates** (Option A):
 ```bash
 # Re-run send (auto-detects incremental)
-zrep-clone.sh send jBAK/j1/tank tank/j1 --strip 2
-zrep-clone.sh send jBAK/j1/data data/j1 --strip 2
+zrep-clone.sh send jBAK/j1/tank data/staging/tank --strip 2
+zrep-clone.sh send jBAK/j1/data tank/staging/data --strip 2
 
 # Re-run takeover (destroys old clones, creates new ones)
-zrep-clone.sh takeover tank/j1/tank tank --strip 2
-zrep-clone.sh takeover data/j1/data data --strip 2
+zrep-clone.sh takeover data/staging/tank tank --strip 3
+zrep-clone.sh takeover tank/staging/data data --strip 3
+```
+
+**Incremental updates** (Option B - direct send):
+```bash
+# Re-run send (auto-detects incremental, updates in place)
+zrep-clone.sh send jBAK/j1/tank tank --strip 3
+zrep-clone.sh send jBAK/j1/data data --strip 3
 ```
 
 ### Send (Snapshot Transfer with Path Remapping)
@@ -129,18 +149,21 @@ Take over live filesystems with clones from staging area. Alias for `clone -R -F
 
 **Destroys existing destinations** and replaces them with space-efficient clones.
 
+**Safety Note**: Staging area must be in a different pool than the destination,
+or the safety check will prevent operation (to avoid destroying source data).
+
 ```bash
-# Takeover live tank pool from staging
-zrep-clone.sh takeover tank/j1/tank tank --strip 2
+# Takeover from cross-pool staging (staging in data pool, live in tank)
+zrep-clone.sh takeover data/staging/tank tank --strip 3
 
 # Preview what would happen
-zrep-clone.sh takeover tank/j1/tank tank --strip 2 --preview
+zrep-clone.sh takeover data/staging/tank tank --strip 3 --preview
 
 # Takeover specific snapshot
-zrep-clone.sh takeover tank/j1/tank tank --strip 2 -s zrep_000005
+zrep-clone.sh takeover data/staging/tank tank --strip 3 -s zrep_000005
 
 # Dry-run mode
-zrep-clone.sh takeover tank/j1/tank tank --strip 2 -n
+zrep-clone.sh takeover data/staging/tank tank --strip 3 -n
 ```
 
 **Options:**
@@ -152,13 +175,13 @@ zrep-clone.sh takeover tank/j1/tank tank --strip 2 -n
 | `-n` | `--dry-run` | Show commands without executing |
 | `-v` | `--verbose` | Verbose output |
 
-**Path Mapping:**
+**Path Mapping (--strip 3):**
 ```
-Source: tank/j1/tank with dest: tank, --strip 2
+Source: data/staging/tank with dest: tank
 
-tank/j1/tank           -> tank
-tank/j1/tank/ROOT      -> tank/ROOT
-tank/j1/tank/home      -> tank/home
+data/staging/tank           -> tank
+data/staging/tank/ROOT      -> tank/ROOT
+data/staging/tank/home      -> tank/home
 ```
 
 ### Sync (Simple Pool-to-Pool)
@@ -266,6 +289,8 @@ jBAK/j1/data/backups@zrep_000001
 ...
 ```
 
+### Option A: Cross-Pool Staging (Recommended for Two-Stage)
+
 **On target laptop:**
 
 ```bash
@@ -273,16 +298,16 @@ jBAK/j1/data/backups@zrep_000001
 zpool import jBAK
 
 # 2. Preview what will happen
-zrep-clone.sh send jBAK/j1/tank tank/j1 --strip 2 --preview
-zrep-clone.sh takeover tank/j1/tank tank --strip 2 --preview
+zrep-clone.sh send jBAK/j1/tank data/staging/tank --strip 2 --preview
+zrep-clone.sh takeover data/staging/tank tank --strip 3 --preview
 
-# 3. Stage 1: Send snapshots (preserves zrep_* for future incremental)
-zrep-clone.sh send jBAK/j1/tank tank/j1 --strip 2
-zrep-clone.sh send jBAK/j1/data data/j1 --strip 2
+# 3. Stage 1: Send to cross-pool staging (tank staging in data pool)
+zrep-clone.sh send jBAK/j1/tank data/staging/tank --strip 2
+zrep-clone.sh send jBAK/j1/data tank/staging/data --strip 2
 
-# 4. Stage 2: Takeover live FS (destroys and clones)
-zrep-clone.sh takeover tank/j1/tank tank --strip 2
-zrep-clone.sh takeover data/j1/data data --strip 2
+# 4. Stage 2: Takeover live FS (safe - staging in different pool)
+zrep-clone.sh takeover data/staging/tank tank --strip 3
+zrep-clone.sh takeover tank/staging/data data --strip 3
 
 # 5. Export USB SSD
 zpool export jBAK
@@ -292,16 +317,40 @@ zpool export jBAK
 
 **Result:**
 ```
-tank/ROOT/gentoo  (live filesystem, cloned from tank/j1/tank/ROOT/gentoo@zrep_000002)
-tank/home         (live filesystem, cloned from tank/j1/tank/home@zrep_000002)
-data/backups      (live filesystem, cloned from data/j1/data/backups@zrep_000002)
+tank/ROOT/gentoo  (clone from data/staging/tank/ROOT/gentoo@zrep_000002)
+tank/home         (clone from data/staging/tank/home@zrep_000002)
+data/backups      (clone from tank/staging/data/backups@zrep_000002)
 ```
 
-**Future updates:**
+### Option B: Direct Send (Simpler)
+
 ```bash
-# After more zrep snapshots, just re-run both stages
-zrep-clone.sh send jBAK/j1/tank tank/j1 --strip 2     # Auto-detects incremental
-zrep-clone.sh takeover tank/j1/tank tank --strip 2    # Destroys old clones, creates new
+# 1. Import USB SSD pool
+zpool import jBAK
+
+# 2. Send directly to live location
+zrep-clone.sh send jBAK/j1/tank tank --strip 3
+zrep-clone.sh send jBAK/j1/data data --strip 3
+
+# 3. Export USB SSD and boot!
+zpool export jBAK
+```
+
+**Result:**
+```
+tank/ROOT/gentoo  (live filesystem via zfs recv)
+tank/home         (live filesystem via zfs recv)
+data/backups      (live filesystem via zfs recv)
+```
+
+**Future incremental updates:**
+```bash
+# Option A: Re-run both stages
+zrep-clone.sh send jBAK/j1/tank data/staging/tank --strip 2
+zrep-clone.sh takeover data/staging/tank tank --strip 3
+
+# Option B: Direct incremental send
+zrep-clone.sh send jBAK/j1/tank tank --strip 3   # Auto-detects incremental
 ```
 
 ## Input File Format
