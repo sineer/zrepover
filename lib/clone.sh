@@ -448,6 +448,10 @@ clone_recursive() {
     local src_mp
     local src_canmount
     local props_set
+    local mp_info
+    local mp_source
+    local new_mp
+    local path_after_pool
 
     # Clone each dataset in order (parents first)
     for ds in "${datasets[@]}"; do
@@ -471,13 +475,31 @@ clone_recursive() {
                 log_dry_run "zfs destroy -r $dest_ds"
             fi
             log_dry_run "zfs clone $src_snap $dest_ds"
-            # Show properties that would be set
-            src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
+            # Show properties that would be set (calculate correct mountpoint)
+            mp_info=$(zfs get -H -o value,source mountpoint "$ds" 2>/dev/null)
+            src_mp="${mp_info%%	*}"
+            mp_source="${mp_info#*	}"
             src_canmount=$(zfs get -H -o value canmount "$ds" 2>/dev/null)
-            if [[ -n "$src_mp" && "$src_mp" != "-" ]]; then
-                log_dry_run "zfs set mountpoint=$src_mp $dest_ds"
+            new_mp=""
+
+            if [[ "$src_mp" == "legacy" || "$src_mp" == "none" ]]; then
+                new_mp="$src_mp"
+            elif [[ "$mp_source" == "local" && "$src_mp" != *"/j1/"* ]]; then
+                new_mp="$src_mp"
+            else
+                path_after_pool="${dest_ds#*/}"
+                if [[ "$path_after_pool" == zroot/* ]]; then
+                    path_after_pool="${path_after_pool#zroot/}"
+                elif [[ "$path_after_pool" == "zroot" ]]; then
+                    path_after_pool=""
+                fi
+                [[ -n "$path_after_pool" ]] && new_mp="/$path_after_pool"
             fi
-            if [[ -n "$src_canmount" && "$src_canmount" != "-" ]]; then
+
+            if [[ -n "$new_mp" ]]; then
+                log_dry_run "zfs set mountpoint=$new_mp $dest_ds"
+            fi
+            if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
                 log_dry_run "zfs set canmount=$src_canmount $dest_ds"
             fi
             ((++success))
@@ -512,18 +534,48 @@ clone_recursive() {
 
         # Perform the clone
         if zfs clone "$src_snap" "$dest_ds"; then
-            # Preserve mountpoint and canmount from source
-            src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
+            # Get source mountpoint value and source (local/inherited)
+            mp_info=$(zfs get -H -o value,source mountpoint "$ds" 2>/dev/null)
+            src_mp="${mp_info%%	*}"
+            mp_source="${mp_info#*	}"
+
             src_canmount=$(zfs get -H -o value canmount "$ds" 2>/dev/null)
             props_set=""
+            new_mp=""
 
-            if [[ -n "$src_mp" && "$src_mp" != "-" ]]; then
-                if zfs set mountpoint="$src_mp" "$dest_ds" 2>/dev/null; then
-                    props_set="mountpoint=$src_mp"
+            # Determine correct mountpoint
+            if [[ "$src_mp" == "legacy" || "$src_mp" == "none" ]]; then
+                # Keep special values as-is
+                new_mp="$src_mp"
+            elif [[ "$mp_source" == "local" && "$src_mp" != *"/j1/"* ]]; then
+                # Explicit local mountpoint without staging path - use as-is
+                # (handles special cases like /var/lib/docker)
+                new_mp="$src_mp"
+            else
+                # Inherited or contains staging path - calculate from dest
+                path_after_pool="${dest_ds#*/}"
+
+                # Strip zroot/ prefix if present (for tank pool structure)
+                if [[ "$path_after_pool" == zroot/* ]]; then
+                    path_after_pool="${path_after_pool#zroot/}"
+                elif [[ "$path_after_pool" == "zroot" ]]; then
+                    path_after_pool=""
+                fi
+
+                if [[ -n "$path_after_pool" ]]; then
+                    new_mp="/$path_after_pool"
                 fi
             fi
+
+            # Set mountpoint
+            if [[ -n "$new_mp" ]]; then
+                if zfs set mountpoint="$new_mp" "$dest_ds" 2>/dev/null; then
+                    props_set="mountpoint=$new_mp"
+                fi
+            fi
+
+            # Set canmount if not default
             if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
-                # Only set canmount if not default (on)
                 if zfs set canmount="$src_canmount" "$dest_ds" 2>/dev/null; then
                     [[ -n "$props_set" ]] && props_set="$props_set "
                     props_set="${props_set}canmount=$src_canmount"
