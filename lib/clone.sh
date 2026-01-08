@@ -499,7 +499,6 @@ clone_recursive() {
             if [[ -n "$new_mp" ]]; then
                 log_dry_run "zfs set mountpoint=$new_mp $dest_ds"
             fi
-            log_dry_run "zfs set readonly=off $dest_ds"
             if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
                 log_dry_run "zfs set canmount=$src_canmount $dest_ds"
             fi
@@ -574,9 +573,6 @@ clone_recursive() {
                     props_set="mountpoint=$new_mp"
                 fi
             fi
-
-            # Ensure readonly=off (clones should be writable)
-            zfs set readonly=off "$dest_ds" 2>/dev/null
 
             # Set canmount if not default
             if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
