@@ -445,6 +445,7 @@ clone_recursive() {
     local is_first=true
     local src_snap
     local dest_ds
+    local src_mp
 
     # Clone each dataset in order (parents first)
     for ds in "${datasets[@]}"; do
@@ -468,6 +469,11 @@ clone_recursive() {
                 log_dry_run "zfs destroy -r $dest_ds"
             fi
             log_dry_run "zfs clone $src_snap $dest_ds"
+            # Show mountpoint that would be set
+            src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
+            if [[ -n "$src_mp" ]]; then
+                log_dry_run "zfs set mountpoint=$src_mp $dest_ds"
+            fi
             ((++success))
             continue
         fi
@@ -500,7 +506,17 @@ clone_recursive() {
 
         # Perform the clone
         if zfs clone "$src_snap" "$dest_ds"; then
-            log_info "  OK: $dest_ds"
+            # Preserve mountpoint from source
+            src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
+            if [[ -n "$src_mp" ]]; then
+                if zfs set mountpoint="$src_mp" "$dest_ds" 2>/dev/null; then
+                    log_info "  OK: $dest_ds (mountpoint=$src_mp)"
+                else
+                    log_warn "  OK: $dest_ds (mountpoint set failed)"
+                fi
+            else
+                log_info "  OK: $dest_ds"
+            fi
             ((++success))
         else
             log_error "  FAILED: $dest_ds"
