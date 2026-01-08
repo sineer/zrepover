@@ -97,9 +97,12 @@ find_send_snapshot() {
     fi
 
     # Find latest that exists in all datasets (iterate from end)
+    local snap_name
+    local found_all
+
     for ((i=${#candidates[@]}-1; i>=0; i--)); do
-        local snap_name="${candidates[$i]}"
-        local found_all=true
+        snap_name="${candidates[$i]}"
+        found_all=true
 
         for ds in "${datasets[@]}"; do
             if ! zfs list -t snapshot -o name "${ds}@${snap_name}" &>/dev/null; then
@@ -121,6 +124,63 @@ find_send_snapshot() {
         get_snap_part "$latest"
         return 0
     fi
+
+    return 1
+}
+
+# Find common snapshot that exists on ALL datasets in BOTH source and dest trees
+# Usage: find_recursive_sync_base <src_dataset> <dest_dataset> <strip_n> <dest_prefix>
+find_recursive_sync_base() {
+    local src_dataset="$1"
+    local dest_dataset="$2"
+    local strip_n="$3"
+    local dest_prefix="$4"
+
+    # Get snapshot names from source root (sorted by creation)
+    local candidates
+    mapfile -t candidates < <(zfs list -t snapshot -o name -H -s creation "$src_dataset" 2>/dev/null | while read -r s; do echo "${s#*@}"; done)
+
+    if [[ ${#candidates[@]} -eq 0 ]]; then
+        return 1
+    fi
+
+    # Find latest snapshot that exists on ALL source AND dest datasets
+    local snap_name
+    local all_dest_have
+    local src_datasets
+    local dest_ds
+
+    for ((i=${#candidates[@]}-1; i>=0; i--)); do
+        snap_name="${candidates[$i]}"
+
+        # Check source tree
+        if ! verify_snapshot_on_all "$src_dataset" "$snap_name"; then
+            log_debug "Snapshot @$snap_name missing on some source datasets"
+            continue
+        fi
+
+        # Check destination tree - need to map each source dataset to dest
+        all_dest_have=true
+        mapfile -t src_datasets < <(zfs list -r -t filesystem -o name -H "$src_dataset" 2>/dev/null)
+
+        for src_ds in "${src_datasets[@]}"; do
+            dest_ds=$(build_send_dest "$src_ds" "$dest_prefix" "$strip_n")
+
+            if dataset_exists "$dest_ds"; then
+                if ! snapshot_exists "${dest_ds}@${snap_name}"; then
+                    log_debug "Missing at dest: ${dest_ds}@${snap_name}"
+                    all_dest_have=false
+                    break
+                fi
+            fi
+            # If dest doesn't exist, that's OK - it will be created by recv
+        done
+
+        if [[ "$all_dest_have" == "true" ]]; then
+            echo "$snap_name"
+            return 0
+        fi
+    done
 
     return 1
 }
@@ -178,9 +238,10 @@ send_recursive() {
         return 0
     fi
 
-    # Validate source snapshot exists
-    if ! snapshot_exists "$src_snap"; then
-        log_error "Source snapshot does not exist: $src_snap"
+    # Validate source snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$src_dataset" "$snap_name"; then
+        log_error "Snapshot @$snap_name does not exist on all source datasets"
+        log_error "Cannot perform recursive send - snapshot must exist on entire tree"
         return 3
     fi
 
@@ -189,13 +250,18 @@ send_recursive() {
         log_warn "Destination exists: $dest_dataset"
         log_warn "Will attempt incremental send if possible"
 
-        # Try to find common snapshot for incremental
+        # Try to find common snapshot for incremental - checks ALL datasets
         local base_snap
-        base_snap=$(find_sync_base "$src_dataset" "$dest_dataset" 2>/dev/null)
+        base_snap=$(find_recursive_sync_base "$src_dataset" "$dest_dataset" "$strip_n" "$dest_prefix")
 
         if [[ -n "$base_snap" ]]; then
             log_info "Found common snapshot for incremental: @$base_snap"
-            if run_zfs_pipe_incremental "-R" "-Fu" "$base_snap" "$src_snap" "$dest_dataset"; then
+            log_info "Verified @$base_snap exists on all source and destination datasets"
+
+            # IMPORTANT: Don't use -F for incremental! It's destructive.
+            # -F would destroy datasets that don't exist on source BEFORE recv completes
+            # Just use -u (don't mount) for incremental receives
+            if run_zfs_pipe_incremental "-R" "-u" "$base_snap" "$src_snap" "$dest_dataset"; then
                 log_info "Successfully sent (incremental): $src_dataset -> $dest_dataset"
                 return 0
             else
@@ -203,12 +269,13 @@ send_recursive() {
                 return 4
             fi
         else
-            log_warn "No common snapshot found. Use -F to force full send (destroys destination)"
+            log_warn "No common snapshot found on ALL datasets in tree"
+            log_warn "Use -F to force full send (destroys destination)"
             return 1
         fi
     fi
 
-    # Perform full send
+    # Perform full send (safe to use -Fu here since dest doesn't exist)
     if run_zfs_pipe "-R" "-Fu" "$src_snap" "$dest_dataset"; then
         log_info "Successfully sent: $src_dataset -> $dest_dataset"
         return 0
@@ -233,6 +300,7 @@ send_recursive_force() {
             log_error "No snapshots found in: $src_dataset"
             return 3
         fi
+        log_info "Auto-detected snapshot: @$snap_name"
     fi
     snap_name="${snap_name#@}"
 
@@ -240,7 +308,17 @@ send_recursive_force() {
     local dest_dataset
     dest_dataset=$(build_send_dest "$src_dataset" "$dest_prefix" "$strip_n")
 
-    log_info "Force send: $src_dataset@$snap_name -> $dest_dataset"
+    # Count datasets
+    local child_count
+    child_count=$(zfs list -r -t filesystem -o name -H "$src_dataset" 2>/dev/null | wc -l)
+
+    log_info "Force send operation:"
+    log_info "  Source: $src_dataset"
+    log_info "  Snapshot: @$snap_name"
+    log_info "  Strip components: $strip_n"
+    log_info "  Destination: $dest_dataset"
+    log_info "  Datasets in tree: $child_count"
+    log_warn "  Mode: FORCE (will destroy existing destination)"
 
     # Ensure parent exists
     ensure_parent_datasets "$dest_dataset"
@@ -253,9 +331,10 @@ send_recursive_force() {
         return 0
     fi
 
-    # Validate source
-    if ! snapshot_exists "$src_snap"; then
-        log_error "Source snapshot does not exist: $src_snap"
+    # Validate source snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$src_dataset" "$snap_name"; then
+        log_error "Snapshot @$snap_name does not exist on all source datasets"
+        log_error "Cannot perform recursive send - snapshot must exist on entire tree"
         return 3
     fi
 
@@ -268,7 +347,7 @@ send_recursive_force() {
         fi
     fi
 
-    # Perform send
+    # Perform send (safe to use -Fu since dest was just destroyed or doesn't exist)
     if run_zfs_pipe "-R" "-Fu" "$src_snap" "$dest_dataset"; then
         log_info "Successfully sent: $src_dataset -> $dest_dataset"
         return 0

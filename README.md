@@ -391,6 +391,25 @@ zrep-clone/
 | 4 | ZFS command failed |
 | 5 | Permission denied |
 
+## Safety Features
+
+This tool includes several safety mechanisms to prevent data loss:
+
+### Recursive Send/Receive Safety
+- **Snapshot validation**: Before recursive operations, verifies target snapshot exists on ALL datasets in the tree
+- **Base snapshot validation**: For incremental sends, validates base snapshot exists on ALL source AND destination datasets
+- **No destructive incremental**: Incremental receives use `-u` (unmount) instead of `-F` (force) to prevent accidental deletion of datasets not in the source
+
+### Clone Safety
+- **Smart root skipping**: When cloning to a pool root with same-pool staging (e.g., `takeover tank/j1/tank tank --strip 3`), the root dataset is automatically skipped to preserve the staging area
+- **Preview mode**: Use `--preview` to see path mappings before executing
+- **Dry-run mode**: Use `-n` to see exact commands without executing
+
+### General Safety
+- **Dry-run support**: All destructive operations support `-n` flag
+- **Clear logging**: All operations are logged with color-coded status
+- **Exit on validation failure**: Operations abort early if validation fails, before any destructive action
+
 ## License
 
 MIT License

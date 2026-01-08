@@ -80,9 +80,12 @@ find_common_snapshot() {
 
     # For each candidate, check if it exists in all other datasets
     # Start from the latest (end of array) and work backwards
+    local snap_name
+    local found_in_all
+
     for ((i=${#candidate_snaps[@]}-1; i>=0; i--)); do
-        local snap_name="${candidate_snaps[$i]}"
-        local found_in_all=true
+        snap_name="${candidate_snaps[$i]}"
+        found_in_all=true
 
         for ds in "${datasets[@]}"; do
             if ! zfs list -t snapshot -o name "${ds}@${snap_name}" &>/dev/null; then
@@ -130,8 +133,10 @@ find_sync_base() {
 
     # Find the latest snapshot that exists on both sides
     # Start from latest source snapshot
+    local snap
+
     for ((i=${#src_snaps[@]}-1; i>=0; i--)); do
-        local snap="${src_snaps[$i]}"
+        snap="${src_snaps[$i]}"
         for dest_snap in "${dest_snaps[@]}"; do
             if [[ "$snap" == "$dest_snap" ]]; then
                 echo "$snap"
@@ -306,23 +311,28 @@ sync_recursive_incremental() {
     log_info "  Datasets in tree: $child_count"
 
     if [[ "$DRY_RUN" == "true" ]]; then
-        log_dry_run "zfs send -R -I @$base_snap $src_snap | zfs recv -Fu $dest_dataset"
+        log_dry_run "zfs send -R -I @$base_snap $src_snap | zfs recv -u $dest_dataset"
         return 0
     fi
 
-    # Validate snapshots exist
-    if ! snapshot_exists "$src_snap"; then
-        log_error "Target snapshot does not exist: $src_snap"
+    # Validate target snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$src_dataset" "$target_snap"; then
+        log_error "Target snapshot @$target_snap does not exist on all source datasets"
+        log_error "Cannot perform recursive incremental - snapshot must exist on entire tree"
         return 3
     fi
 
-    if ! snapshot_exists "${src_dataset}@${base_snap}"; then
-        log_error "Base snapshot does not exist: ${src_dataset}@${base_snap}"
+    # Validate base snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$src_dataset" "$base_snap"; then
+        log_error "Base snapshot @$base_snap does not exist on all source datasets"
+        log_error "Cannot perform recursive incremental - base must exist on entire tree"
         return 3
     fi
 
-    # Perform recursive incremental send with proper pipe error checking
-    if run_zfs_pipe_incremental "-R" "-Fu" "$base_snap" "$src_snap" "$dest_dataset"; then
+    # IMPORTANT: Don't use -F for incremental! It's destructive.
+    # -F would destroy datasets that don't exist on source BEFORE recv completes
+    # Just use -u (don't mount) for incremental receives
+    if run_zfs_pipe_incremental "-R" "-u" "$base_snap" "$src_snap" "$dest_dataset"; then
         log_info "Successfully synced (incremental): $src_dataset -> $dest_dataset"
         return 0
     else
@@ -421,15 +431,15 @@ sync_pool() {
 
         if [[ "$incremental" == "true" ]]; then
             if sync_smart "$ds" "$dest_pool" "$target_snap" "true"; then
-                ((success++))
+                ((++success))
             else
-                ((failed++))
+                ((++failed))
             fi
         else
             if sync_smart "$ds" "$dest_pool" "$target_snap" "false"; then
-                ((success++))
+                ((++success))
             else
-                ((failed++))
+                ((++failed))
             fi
         fi
     done

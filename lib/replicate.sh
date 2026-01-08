@@ -193,6 +193,10 @@ replicate_recursive_incremental() {
 
     dest_path=$(build_dest_path "$snapshot" "$dest_prefix") || return 1
 
+    # Get the dataset (without snapshot part)
+    local dataset="${snapshot%@*}"
+    local snap_name="${snapshot#*@}"
+
     # If no base provided, try to find the previous snapshot
     if [[ -z "$base_snapshot" ]]; then
         base_snapshot=$(get_previous_snapshot "$snapshot")
@@ -210,12 +214,28 @@ replicate_recursive_incremental() {
     ensure_parent_datasets "$dest_path"
 
     if [[ "$DRY_RUN" == "true" ]]; then
-        log_dry_run "zfs send -R -I @$base_snapname $snapshot | zfs recv -Fu $dest_path"
+        log_dry_run "zfs send -R -I @$base_snapname $snapshot | zfs recv -u $dest_path"
         return 0
     fi
 
-    # Perform the recursive incremental send/recv with proper pipe error checking
-    if run_zfs_pipe_incremental "-R" "-Fu" "$base_snapname" "$snapshot" "$dest_path"; then
+    # Validate target snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$dataset" "$snap_name"; then
+        log_error "Target snapshot @$snap_name does not exist on all source datasets"
+        log_error "Cannot perform recursive incremental - snapshot must exist on entire tree"
+        return 3
+    fi
+
+    # Validate base snapshot exists on ALL datasets in tree
+    if ! verify_snapshot_on_all "$dataset" "$base_snapname"; then
+        log_error "Base snapshot @$base_snapname does not exist on all source datasets"
+        log_error "Cannot perform recursive incremental - base must exist on entire tree"
+        return 3
+    fi
+
+    # IMPORTANT: Don't use -F for incremental! It's destructive.
+    # -F would destroy datasets that don't exist on source BEFORE recv completes
+    # Just use -u (don't mount) for incremental receives
+    if run_zfs_pipe_incremental "-R" "-u" "$base_snapname" "$snapshot" "$dest_path"; then
         log_info "Successfully replicated (recursive incremental): $snapshot"
         return 0
     else
@@ -294,9 +314,9 @@ replicate_from_file() {
         log_debug "Processing: $snapshot"
 
         if replicate_snapshot "$snapshot" "$dest_prefix"; then
-            ((success++))
+            ((++success))
         else
-            ((failed++))
+            ((++failed))
         fi
     done < <(read_snapshot_list "$file")
 

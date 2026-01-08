@@ -251,15 +251,15 @@ batch_clone() {
 
         if [[ "$promote" == "true" ]]; then
             if clone_and_replace "$snapshot"; then
-                ((success++))
+                ((++success))
             else
-                ((failed++))
+                ((++failed))
             fi
         else
             if clone_snapshot "$snapshot"; then
-                ((success++))
+                ((++success))
             else
-                ((failed++))
+                ((++failed))
             fi
         fi
 
@@ -334,9 +334,12 @@ find_clone_snapshot() {
     fi
 
     # Find latest that exists in all datasets (iterate from end)
+    local snap_name
+    local found_all
+
     for ((i=${#candidates[@]}-1; i>=0; i--)); do
-        local snap_name="${candidates[$i]}"
-        local found_all=true
+        snap_name="${candidates[$i]}"
+        found_all=true
 
         for ds in "${datasets[@]}"; do
             if ! zfs list -t snapshot -o name "${ds}@${snap_name}" &>/dev/null; then
@@ -440,18 +443,19 @@ clone_recursive() {
     local failed=0
     local skipped=0
     local is_first=true
+    local src_snap
+    local dest_ds
 
     # Clone each dataset in order (parents first)
     for ds in "${datasets[@]}"; do
-        local src_snap="${ds}@${snap_name}"
-        local dest_ds
+        src_snap="${ds}@${snap_name}"
         dest_ds=$(build_clone_dest "$ds" "$dest_prefix" "$strip_n")
 
         # Skip root dataset if destination is pool root with same-pool staging
         # This preserves the staging area (e.g., tank/j1/tank) while cloning children
         if [[ "$skip_root" == "true" && "$is_first" == "true" ]]; then
             log_info "Skipping root: $ds (preserves staging at $src_dataset)"
-            ((skipped++))
+            ((++skipped))
             is_first=false
             continue
         fi
@@ -464,14 +468,14 @@ clone_recursive() {
                 log_dry_run "zfs destroy -r $dest_ds"
             fi
             log_dry_run "zfs clone $src_snap $dest_ds"
-            ((success++))
+            ((++success))
             continue
         fi
 
         # Validate snapshot exists
         if ! snapshot_exists "$src_snap"; then
             log_error "Snapshot does not exist: $src_snap"
-            ((failed++))
+            ((++failed))
             continue
         fi
 
@@ -481,12 +485,12 @@ clone_recursive() {
                 log_warn "Destroying existing: $dest_ds"
                 if ! zfs destroy -r "$dest_ds"; then
                     log_error "Failed to destroy existing destination: $dest_ds"
-                    ((failed++))
+                    ((++failed))
                     continue
                 fi
             else
                 log_warn "Destination already exists, skipping: $dest_ds"
-                ((failed++))
+                ((++failed))
                 continue
             fi
         fi
@@ -497,10 +501,10 @@ clone_recursive() {
         # Perform the clone
         if zfs clone "$src_snap" "$dest_ds"; then
             log_info "  OK: $dest_ds"
-            ((success++))
+            ((++success))
         else
             log_error "  FAILED: $dest_ds"
-            ((failed++))
+            ((++failed))
         fi
     done
 
@@ -544,8 +548,8 @@ clone_preview() {
     mapfile -t datasets < <(zfs list -r -t filesystem -o name -H "$src_dataset" 2>/dev/null)
 
     local is_first=true
+    local dest
     for ds in "${datasets[@]}"; do
-        local dest
         dest=$(build_clone_dest "$ds" "$dest_prefix" "$strip_n")
         echo "  $ds"
         if [[ "$skip_root" == "true" && "$is_first" == "true" ]]; then

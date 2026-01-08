@@ -137,6 +137,26 @@ snapshot_exists() {
     zfs list -t snapshot -o name "$snapshot" &>/dev/null
 }
 
+# Verify a snapshot exists on ALL datasets in a tree
+# Usage: verify_snapshot_on_all <dataset> <snap_name>
+# Returns 0 if snapshot exists on all, 1 if any missing
+verify_snapshot_on_all() {
+    local dataset="$1"
+    local snap_name="$2"
+
+    local datasets
+    mapfile -t datasets < <(zfs list -r -t filesystem -o name -H "$dataset" 2>/dev/null)
+
+    for ds in "${datasets[@]}"; do
+        if ! snapshot_exists "${ds}@${snap_name}"; then
+            log_debug "Missing snapshot: ${ds}@${snap_name}"
+            return 1
+        fi
+    done
+
+    return 0
+}
+
 # Get the previous snapshot for a dataset
 # Returns the snapshot name that comes before the given one
 get_previous_snapshot() {
@@ -185,7 +205,7 @@ read_snapshot_list() {
 
     local line_num=0
     while IFS= read -r line || [[ -n "$line" ]]; do
-        ((line_num++))
+        ((++line_num))
 
         # Remove comments (everything after #)
         line="${line%%#*}"
