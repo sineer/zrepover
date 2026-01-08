@@ -1,5 +1,5 @@
 #!/bin/bash
-# common.sh - Shared utility functions for zrep-clone
+# common.sh - Shared utility functions for zrepover
 
 # Global variables
 DRY_RUN=false

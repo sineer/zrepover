@@ -1,9 +1,12 @@
 #!/bin/bash
 #
-# zrep-clone - ZFS Snapshot Replication and Clone Tool
+# zrepover - ZFS Replication Takeover Tool
 #
-# A tool for replicating ZFS snapshots locally and cloning them
-# to live filesystems on tank and data pools.
+# Companion tool for zrep that enables system cloning and takeover
+# from zrep snapshots. Stages snapshots to local pool, then creates
+# space-efficient clones as live bootable filesystems.
+#
+# https://github.com/sineer/zrepover
 #
 
 set -eo pipefail
@@ -43,13 +46,13 @@ source "$SCRIPT_DIR/lib/send.sh"
 
 # Show version
 show_version() {
-    echo "zrep-clone version $VERSION"
+    echo "zrepover version $VERSION"
 }
 
 # Show usage
 show_usage() {
     cat << 'EOF'
-Usage: zrep-clone <command> [options]
+Usage: zrepover <command> [options]
 
 ZFS Snapshot Replication and Clone Tool
 
@@ -63,14 +66,14 @@ Commands:
   help          Show this help message
   version       Show version information
 
-Use 'zrep-clone <command> --help' for more information about a command.
+Use 'zrepover <command> --help' for more information about a command.
 EOF
 }
 
 # Show replicate help
 show_replicate_help() {
     cat << 'EOF'
-Usage: zrep-clone replicate [options]
+Usage: zrepover replicate [options]
 
 Replicate snapshots from a file list to a destination using zfs send/recv.
 
@@ -86,33 +89,33 @@ Options:
 
 Examples:
   # Full replication
-  zrep-clone replicate -f snapshots.txt -d backup
+  zrepover replicate -f snapshots.txt -d backup
 
   # Incremental replication
-  zrep-clone replicate -f snapshots.txt -d backup -i
+  zrepover replicate -f snapshots.txt -d backup -i
 
   # Recursive replication (includes child datasets)
-  zrep-clone replicate -f snapshots.txt -d backup -R
+  zrepover replicate -f snapshots.txt -d backup -R
 
   # Recursive incremental
-  zrep-clone replicate -f snapshots.txt -d backup -R -i
+  zrepover replicate -f snapshots.txt -d backup -R -i
 
   # Dry-run mode
-  zrep-clone replicate -f snapshots.txt -d backup -n
+  zrepover replicate -f snapshots.txt -d backup -n
 
 Input File Format:
   One snapshot per line: pool/dataset@snapname
   Lines starting with # are comments
   Empty lines are ignored
 
-Note: For intelligent recursive sync without a file list, use 'zrep-clone sync' instead.
+Note: For intelligent recursive sync without a file list, use 'zrepover sync' instead.
 EOF
 }
 
 # Show clone help
 show_clone_help() {
     cat << 'EOF'
-Usage: zrep-clone clone <source> <dest> [options]
+Usage: zrepover clone <source> <dest> [options]
 
 Clone snapshots to create live filesystems. Supports both single snapshot
 cloning and recursive cloning of entire dataset trees.
@@ -136,23 +139,23 @@ Options:
 
 Single Snapshot Clone:
   # Clone to new dataset (creates pool/dataset-clone)
-  zrep-clone clone tank/data@snap1
+  zrepover clone tank/data@snap1
 
   # Clone with custom name
-  zrep-clone clone tank/data@snap1 -c tank/data-restored
+  zrepover clone tank/data@snap1 -c tank/data-restored
 
   # Clone and promote (replace original)
-  zrep-clone clone tank/data@snap1 -p
+  zrepover clone tank/data@snap1 -p
 
 Recursive Clone (with path stripping):
   # Clone entire tree to live filesystems
-  zrep-clone clone tank/j1/tank tank --strip 2 -R
+  zrepover clone tank/j1/tank tank --strip 2 -R
 
   # Force re-clone (destroys existing live FS)
-  zrep-clone clone tank/j1/tank tank --strip 2 -R -F
+  zrepover clone tank/j1/tank tank --strip 2 -R -F
 
   # Preview mappings first
-  zrep-clone clone tank/j1/tank tank --strip 2 -R --preview
+  zrepover clone tank/j1/tank tank --strip 2 -R --preview
 
 Note: Use 'takeover' command as shortcut for 'clone -R -F'
 EOF
@@ -161,7 +164,7 @@ EOF
 # Show takeover help
 show_takeover_help() {
     cat << 'EOF'
-Usage: zrep-clone takeover <source> <dest> [options]
+Usage: zrepover takeover <source> <dest> [options]
 
 Take over live filesystems with clones from staging area.
 This is an alias for 'clone -R -F' (recursive clone with force).
@@ -187,33 +190,33 @@ Options:
 
 Examples:
   # Takeover from same-pool staging (root skipped, children cloned)
-  zrep-clone takeover tank/j1/tank tank --strip 3
+  zrepover takeover tank/j1/tank tank --strip 3
 
   # Preview what would happen
-  zrep-clone takeover tank/j1/tank tank --strip 3 --preview
+  zrepover takeover tank/j1/tank tank --strip 3 --preview
 
   # Takeover specific snapshot
-  zrep-clone takeover tank/j1/tank tank --strip 3 -s zrep_000005
+  zrepover takeover tank/j1/tank tank --strip 3 -s zrep_000005
 
 Two-Stage Laptop Clone Workflow:
   # Stage 1: Send to same-pool staging
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2    # -> tank/j1/tank/*
-  zrep-clone send jBAK/j1/data data/j1 --strip 2    # -> data/j1/data/*
+  zrepover send jBAK/j1/tank tank/j1 --strip 2    # -> tank/j1/tank/*
+  zrepover send jBAK/j1/data data/j1 --strip 2    # -> data/j1/data/*
 
   # Stage 2: Takeover (skips root, clones children, preserves staging)
-  zrep-clone takeover tank/j1/tank tank --strip 3   # -> tank/ROOT, tank/home
-  zrep-clone takeover data/j1/data data --strip 3   # -> data/backups
+  zrepover takeover tank/j1/tank tank --strip 3   # -> tank/ROOT, tank/home
+  zrepover takeover data/j1/data data --strip 3   # -> data/backups
 
 Alternative - Direct Send (no cloning needed):
-  zrep-clone send jBAK/j1/tank tank --strip 3
-  zrep-clone send jBAK/j1/data data --strip 3
+  zrepover send jBAK/j1/tank tank --strip 3
+  zrepover send jBAK/j1/data data --strip 3
 EOF
 }
 
 # Show sync help
 show_sync_help() {
     cat << 'EOF'
-Usage: zrep-clone sync <source> <dest> [options]
+Usage: zrepover sync <source> <dest> [options]
 
 Alias for 'send --strip 1'. Convenient for simple pool-to-pool sync
 where source path component (pool name) is stripped.
@@ -232,28 +235,28 @@ Options:
 
 Examples:
   # Sync tank/data to backup (strips 'tank', result: backup/data)
-  zrep-clone sync tank/data backup
+  zrepover sync tank/data backup
 
   # Sync specific snapshot
-  zrep-clone sync tank/data backup -s autosnap_2024-01-06
+  zrepover sync tank/data backup -s autosnap_2024-01-06
 
   # Dry-run to preview
-  zrep-clone sync tank/data backup -n
+  zrepover sync tank/data backup -n
 
 Path Mapping (--strip 1 implied):
   tank/data/docs -> backup/data/docs
   tank/home      -> backup/home
 
 For more control over path stripping, use 'send' command directly:
-  zrep-clone send tank/data backup --strip 1   # Same as sync
-  zrep-clone send tank/data backup --strip 0   # Keep full path
+  zrepover send tank/data backup --strip 1   # Same as sync
+  zrepover send tank/data backup --strip 0   # Keep full path
 EOF
 }
 
 # Show send help
 show_send_help() {
     cat << 'EOF'
-Usage: zrep-clone send <source> <dest> [options]
+Usage: zrepover send <source> <dest> [options]
 
 Send snapshots with path remapping using zfs send -R | zfs recv.
 Use --strip to control how source paths map to destination paths.
@@ -273,19 +276,19 @@ Options:
 
 Examples:
   # Send with path stripping (strip 2: jBAK/j1)
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2
+  zrepover send jBAK/j1/tank tank/j1 --strip 2
 
   # Preview path mappings first
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2 --preview
+  zrepover send jBAK/j1/tank tank/j1 --strip 2 --preview
 
   # Dry-run to see commands
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2 -n
+  zrepover send jBAK/j1/tank tank/j1 --strip 2 -n
 
   # Force send (destroys existing destination)
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2 -F
+  zrepover send jBAK/j1/tank tank/j1 --strip 2 -F
 
   # Send specific snapshot
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2 -s zrep_000005
+  zrepover send jBAK/j1/tank tank/j1 --strip 2 -s zrep_000005
 
 Path Mapping Examples:
   --strip 0: jBAK/j1/tank/data -> dest/jBAK/j1/tank/data
@@ -295,22 +298,22 @@ Path Mapping Examples:
 
 Two-Stage Laptop Clone Workflow:
   # Stage 1: Send snapshots (preserves zrep_* for incremental updates)
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2   # -> tank/j1/tank/*
-  zrep-clone send jBAK/j1/data data/j1 --strip 2   # -> data/j1/data/*
+  zrepover send jBAK/j1/tank tank/j1 --strip 2   # -> tank/j1/tank/*
+  zrepover send jBAK/j1/data data/j1 --strip 2   # -> data/j1/data/*
 
   # Stage 2: Clone to live FS (creates bootable filesystems)
-  zrep-clone clone tank/j1/tank tank --strip 2 -R  # -> tank/*
-  zrep-clone clone data/j1/data data --strip 2 -R  # -> data/*
+  zrepover clone tank/j1/tank tank --strip 2 -R  # -> tank/*
+  zrepover clone data/j1/data data --strip 2 -R  # -> data/*
 
   # Incremental updates (after more zrep snapshots):
-  zrep-clone send jBAK/j1/tank tank/j1 --strip 2   # Auto-detects base
+  zrepover send jBAK/j1/tank tank/j1 --strip 2   # Auto-detects base
 EOF
 }
 
 # Show list help
 show_list_help() {
     cat << 'EOF'
-Usage: zrep-clone list [pool/dataset]
+Usage: zrepover list [pool/dataset]
 
 List available ZFS snapshots.
 
@@ -322,13 +325,13 @@ Options:
 
 Examples:
   # List all snapshots
-  zrep-clone list
+  zrepover list
 
   # List snapshots in tank pool
-  zrep-clone list tank
+  zrepover list tank
 
   # List snapshots for specific dataset
-  zrep-clone list tank/data
+  zrepover list tank/data
 EOF
 }
 

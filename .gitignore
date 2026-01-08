@@ -1,0 +1,22 @@
+# Editor files
+*.swp
+*.swo
+*~
+.*.swp
+
+# IDE
+.idea/
+.vscode/
+*.sublime-*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Test/temp files
+*.tmp
+*.bak
+test-*
