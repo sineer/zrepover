@@ -498,6 +498,7 @@ clone_recursive() {
 
             if [[ -n "$new_mp" ]]; then
                 log_dry_run "zfs set mountpoint=$new_mp $dest_ds"
+                log_dry_run "zfs set mountpoint=none $ds  # unset source"
             fi
             if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
                 log_dry_run "zfs set canmount=$src_canmount $dest_ds"
@@ -567,10 +568,12 @@ clone_recursive() {
                 fi
             fi
 
-            # Set mountpoint
+            # Set mountpoint on dest, then unset on source to avoid conflict
             if [[ -n "$new_mp" ]]; then
                 if zfs set mountpoint="$new_mp" "$dest_ds" 2>/dev/null; then
                     props_set="mountpoint=$new_mp"
+                    # Unset source mountpoint to prevent conflict
+                    zfs set mountpoint=none "$ds" 2>/dev/null
                 fi
             fi
 
