@@ -146,6 +146,12 @@ Take over live filesystems with clones from staging area. Alias for `clone -R -F
 in the same pool (e.g., `tank/j1/tank`), the tool automatically skips the root dataset
 to preserve the staging area. Only children are cloned.
 
+**Property Preservation**: After cloning, automatically sets `mountpoint` and `canmount`
+properties from source to destination. This preserves:
+- `mountpoint=legacy` for root filesystems (mounted by initramfs)
+- `mountpoint=/path` for explicit mount paths
+- `canmount=noauto` for datasets not auto-mounted by ZFS
+
 ```bash
 # Takeover from same-pool staging (safe - root is skipped)
 zrep-clone.sh takeover tank/j1/tank tank --strip 3
@@ -402,6 +408,7 @@ This tool includes several safety mechanisms to prevent data loss:
 
 ### Clone Safety
 - **Smart root skipping**: When cloning to a pool root with same-pool staging (e.g., `takeover tank/j1/tank tank --strip 3`), the root dataset is automatically skipped to preserve the staging area
+- **Property preservation**: Automatically sets `mountpoint` and `canmount` from source after cloning (critical for bootable systems)
 - **Preview mode**: Use `--preview` to see path mappings before executing
 - **Dry-run mode**: Use `-n` to see exact commands without executing
 

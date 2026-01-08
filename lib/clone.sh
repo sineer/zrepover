@@ -446,6 +446,8 @@ clone_recursive() {
     local src_snap
     local dest_ds
     local src_mp
+    local src_canmount
+    local props_set
 
     # Clone each dataset in order (parents first)
     for ds in "${datasets[@]}"; do
@@ -469,10 +471,14 @@ clone_recursive() {
                 log_dry_run "zfs destroy -r $dest_ds"
             fi
             log_dry_run "zfs clone $src_snap $dest_ds"
-            # Show mountpoint that would be set
+            # Show properties that would be set
             src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
-            if [[ -n "$src_mp" ]]; then
+            src_canmount=$(zfs get -H -o value canmount "$ds" 2>/dev/null)
+            if [[ -n "$src_mp" && "$src_mp" != "-" ]]; then
                 log_dry_run "zfs set mountpoint=$src_mp $dest_ds"
+            fi
+            if [[ -n "$src_canmount" && "$src_canmount" != "-" ]]; then
+                log_dry_run "zfs set canmount=$src_canmount $dest_ds"
             fi
             ((++success))
             continue
@@ -506,14 +512,26 @@ clone_recursive() {
 
         # Perform the clone
         if zfs clone "$src_snap" "$dest_ds"; then
-            # Preserve mountpoint from source
+            # Preserve mountpoint and canmount from source
             src_mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null)
-            if [[ -n "$src_mp" ]]; then
+            src_canmount=$(zfs get -H -o value canmount "$ds" 2>/dev/null)
+            props_set=""
+
+            if [[ -n "$src_mp" && "$src_mp" != "-" ]]; then
                 if zfs set mountpoint="$src_mp" "$dest_ds" 2>/dev/null; then
-                    log_info "  OK: $dest_ds (mountpoint=$src_mp)"
-                else
-                    log_warn "  OK: $dest_ds (mountpoint set failed)"
+                    props_set="mountpoint=$src_mp"
                 fi
+            fi
+            if [[ -n "$src_canmount" && "$src_canmount" != "-" && "$src_canmount" != "on" ]]; then
+                # Only set canmount if not default (on)
+                if zfs set canmount="$src_canmount" "$dest_ds" 2>/dev/null; then
+                    [[ -n "$props_set" ]] && props_set="$props_set "
+                    props_set="${props_set}canmount=$src_canmount"
+                fi
+            fi
+
+            if [[ -n "$props_set" ]]; then
+                log_info "  OK: $dest_ds ($props_set)"
             else
                 log_info "  OK: $dest_ds"
             fi
